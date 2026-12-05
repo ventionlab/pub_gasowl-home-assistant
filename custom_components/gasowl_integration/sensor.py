@@ -1,8 +1,9 @@
-"""GasOwl sensors: a bottle level and a gas weight for each scale, and a summary sensor.
+"""GasOwl sensors: a bottle level, a gas weight and a last reading time for each scale, and a
+summary sensor.
 
-Each installation is a device, and each of its scales has two sensors, named for the side the
-bottle is on. They update on their own, whether or not a dashboard is open, and come back after
-a restart. sensor.gasowl is the summary the GasOwl dashboard strategy reads; it keeps the
+Each installation is a device, and each of its scales has three sensors, named for the side the
+bottle is on (a "not reporting" binary sensor is in binary_sensor.py). They update on their own,
+whether or not a dashboard is open, and come back after a restart. sensor.gasowl is the summary the GasOwl dashboard strategy reads; it keeps the
 attributes it had in 1.1, and now also names the real sensors for each scale.
 """
 
@@ -32,6 +33,7 @@ import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .api import parse_time
 from .const import (
     CONF_CLIENT_ID,
     CONF_URL,
@@ -107,6 +109,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 new += [
                     BottleLevelSensor(coordinator, installation_id, scale_index),
                     GasWeightSensor(coordinator, installation_id, scale_index),
+                    LastReadingSensor(coordinator, installation_id, scale_index),
                 ]
         if new:
             async_add_entities(new)
@@ -115,11 +118,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
     entry.async_on_unload(coordinator.async_add_listener(add_new_scales))
 
 
-class ScaleSensor(CoordinatorEntity, SensorEntity):
-    """One reading of one scale on one installation."""
+class ScaleEntity(CoordinatorEntity):
+    """Something about one scale on one installation: shared by the sensors and binary sensors."""
 
     _attr_has_entity_name = True
-    _attr_state_class = SensorStateClass.MEASUREMENT
     key = None
     label = None
 
@@ -139,9 +141,12 @@ class ScaleSensor(CoordinatorEntity, SensorEntity):
         )
 
     @property
+    def _installation(self):
+        return (self.coordinator.data or {}).get(self._installation_id) or {}
+
+    @property
     def _scale(self):
-        installation = (self.coordinator.data or {}).get(self._installation_id) or {}
-        return installation.get("scales", {}).get(self._scale_index)
+        return self._installation.get("scales", {}).get(self._scale_index)
 
     @property
     def available(self):
@@ -152,6 +157,12 @@ class ScaleSensor(CoordinatorEntity, SensorEntity):
         scale = self._scale or {}
         where = SIDE_LABEL.get(scale.get("side"), f"Scale {self._scale_index}")
         return f"{where} {self.label}"
+
+
+class ScaleSensor(ScaleEntity, SensorEntity):
+    """One reading of one scale on one installation."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
 
     @property
     def native_value(self):
@@ -183,6 +194,21 @@ class GasWeightSensor(ScaleSensor):
     _attr_device_class = SensorDeviceClass.WEIGHT
     _attr_native_unit_of_measurement = UnitOfMass.KILOGRAMS
     _attr_suggested_display_precision = 1
+
+
+class LastReadingSensor(ScaleSensor):
+    """When the scale's latest reading was taken."""
+
+    key = "time"
+    label = "last reading"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_state_class = None
+    _attr_icon = "mdi:clock-outline"
+
+    @property
+    def native_value(self):
+        scale = self._scale
+        return parse_time(scale.get("time")) if scale else None
 
 
 class GasOwlSummarySensor(CoordinatorEntity, SensorEntity):

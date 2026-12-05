@@ -5,7 +5,7 @@ from homeassistant.const import Platform
 from .const import DOMAIN
 from .coordinator import GasOwlCoordinator
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
 
 
 async def async_setup_entry(hass, entry):

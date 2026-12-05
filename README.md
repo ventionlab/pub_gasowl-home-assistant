@@ -1,7 +1,8 @@
 # GasOwl for Home Assistant
 
 Your GasOwl bottle levels in Home Assistant: a device for each installation, a bottle level and a gas
-weight sensor for each bottle, and a GasOwl dashboard with one bar for each bottle.
+weight sensor for each bottle, the time of each bottle's last reading, a warning that turns on when a
+scale has sent nothing for 24 hours, and a GasOwl dashboard with one bar for each bottle.
 
 **To set it up, follow the guide "See your gas levels in Home Assistant"** in the GasOwl app, under
 Guides (sign in at [app.gasowl.co.nz](https://app.gasowl.co.nz) or in the GasOwl app on your phone).

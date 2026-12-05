@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0
+
+- Each scale has two more entities: **last reading**, the time of its latest reading (`sensor.home_left_last_reading`), and **not reporting**, a problem sensor that turns on when the scale has sent nothing for 24 hours (`binary_sensor.home_left_not_reporting`). Use it for an alert in place of a template.
+- The 24 hours count from the later of the last reading and the day the installation was added to your GasOwl account, so a new scale is not flagged for the time it spent in its box. The GasOwl app shows the same warning by the same rule.
+- Until GasOwl's servers give the day the installation was added, a scale that has not yet sent its first reading is not flagged.
+
 ## 1.2.0
 
 - Set up in **Settings > Devices & services**, with the email and password you use for the GasOwl app. Nothing goes in `configuration.yaml` or `secrets.yaml` any more.

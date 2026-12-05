@@ -8,6 +8,7 @@ import base64
 import json
 import logging
 import time
+from datetime import datetime, timedelta, timezone
 
 import boto3
 import requests
@@ -30,7 +31,7 @@ _QUERY = """
 query getData {
     installation%s {
         id
-        name
+        name%s
         tube {
             dev_eui
             serial_number
@@ -50,10 +51,22 @@ query getData {
     }
 }
 """
+_OWNER_FILTER = "(where: {account_id: {_is_null: false}})"
+_CLAIMED_TIME = "\n        claimed_time"
 QUERY = {
-    EXPORT_ROLE: _QUERY % "",
-    USER_ROLE: _QUERY % "(where: {account_id: {_is_null: false}})",
+    EXPORT_ROLE: _QUERY % ("", _CLAIMED_TIME),
+    USER_ROLE: _QUERY % (_OWNER_FILTER, _CLAIMED_TIME),
 }
+# GasOwl servers from before the export role could read claimed_time refuse a query that
+# asks for it, so the client asks once more without it and does so from then on.
+QUERY_WITHOUT_CLAIMED_TIME = {
+    EXPORT_ROLE: _QUERY % ("", ""),
+    USER_ROLE: _QUERY % (_OWNER_FILTER, ""),
+}
+
+# A scale is silent once it has had no reading for this long. A Hub reports about every two
+# hours, so this is many missed readings, not one late one.
+SILENT_AFTER = timedelta(hours=24)
 
 # GasOwl starts a refusal that asks for the GasOwl app to be updated with this.
 APP_UPDATE_REQUIRED = "APP_UPDATE_REQUIRED"
@@ -191,6 +204,41 @@ def side(scale_index, left_scale_index):
     return "left" if scale_index == left_scale_index else "right"
 
 
+def parse_time(value):
+    """A GasOwl timestamp as an aware datetime, or None. GasOwl sends ISO 8601 with an offset."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def scale_silence(last_reading, claimed_time, claimed_time_known, now):
+    """Is a scale silent? Returns (silent, since).
+
+    The rule (set 5 December 2026): a scale is silent when it has had no reading for 24
+    hours, and the clock does not run until the installation is associated with an account.
+    So the 24 hours run from the later of the scale's latest reading and the installation's
+    claimed_time. Every installation the integration reads has an account.
+
+    A scale with no reading and no claimed_time is silent, with nothing to count from
+    (since is None). Where the GasOwl server cannot give claimed_time yet
+    (claimed_time_known is False), a scale with no reading is left alone instead: a Hub set
+    up minutes ago must not read as broken.
+    """
+    times = [t for t in (parse_time(last_reading), parse_time(claimed_time)) if t is not None]
+    if not times:
+        return claimed_time_known, None
+    since = max(times)
+    return now - since > SILENT_AFTER, since
+
+
+def _claimed_time_refused(errors):
+    return any("claimed_time" in (e.get("message") or "") for e in errors)
+
+
 def _token_rejected(errors):
     return any(
         (e.get("extensions") or {}).get("code") == "invalid-jwt"
@@ -202,8 +250,10 @@ def _token_rejected(errors):
 def parse(reply):
     """The owner's installations from a GraphQL reply, keyed by installation id.
 
-    Each carries its Hub's serial number, its left_scale_index and its scales keyed by index,
-    each scale with its side and its latest reading (None where it has none yet).
+    Each carries its Hub's serial number, its left_scale_index, when it was associated with
+    the account (claimed_time; claimed_time_known is False where the server could not say)
+    and its scales keyed by index, each scale with its side and its latest reading (None
+    where it has none yet).
     """
     installations = {}
     for installation in (reply.get("data") or {}).get("installation") or []:
@@ -226,6 +276,8 @@ def parse(reply):
         installations[installation["id"]] = {
             "id": installation["id"],
             "name": installation["name"],
+            "claimed_time": installation.get("claimed_time"),
+            "claimed_time_known": "claimed_time" in installation,
             "tube_serial_number": tube.get("serial_number"),
             "left_scale_index": left_scale_index,
             "scales": scales,
@@ -239,6 +291,7 @@ class GasOwlClient:
     def __init__(self, url, session):
         self._url = url
         self.session = session
+        self._query_set = QUERY
 
     def fetch(self):
         """The owner's installations (see parse). Raises GasOwlError or a transport error."""
@@ -246,6 +299,10 @@ class GasOwlClient:
         if reply.get("errors") and _token_rejected(reply["errors"]):
             logger.debug("GasOwl rejected the token, renewing it and asking again")
             reply = self._query(force_renew=True)
+        if reply.get("errors") and self._query_set is QUERY and _claimed_time_refused(reply["errors"]):
+            logger.debug("GasOwl cannot give claimed_time yet, asking without it")
+            self._query_set = QUERY_WITHOUT_CLAIMED_TIME
+            reply = self._query()
         if reply.get("errors"):
             raise GasOwlError(
                 "GasOwl returned an error: "
@@ -260,7 +317,7 @@ class GasOwlClient:
         logger.debug("Reading GasOwl as the %s role", role)
         response = requests.post(
             self._url,
-            json={"query": QUERY[role]},
+            json={"query": self._query_set[role]},
             headers={
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",
