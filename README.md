@@ -8,8 +8,22 @@ Guides (sign in at [app.gasowl.co.nz](https://app.gasowl.co.nz) or in the GasOwl
 
 ## Download
 
-Choose **Code › Download ZIP** above, and unzip it. Each folder goes into your Home Assistant
-configuration folder, the one that holds `configuration.yaml`:
+**With Home Assistant's Terminal & SSH app** (**Settings › Apps › Install app**; before Home Assistant
+2026.2, **Settings › Add-ons › Add-on store**), paste these lines. They download the files and copy them
+into your configuration folder, making either folder if it is not there yet:
+
+```bash
+rm -rf /tmp/gasowl
+git clone https://github.com/ventionlab/pub_gasowl-home-assistant /tmp/gasowl
+cd /config && mkdir -p custom_components www
+cp -r /tmp/gasowl/custom_components/gasowl_integration custom_components/
+cp /tmp/gasowl/www/*.js www/
+```
+
+Some other terminal apps keep the configuration folder at `/homeassistant`: put that in place of `/config`.
+
+**Or by hand:** choose **Code › Download ZIP** above, and unzip it. Each folder goes into your Home
+Assistant configuration folder, the one that holds `configuration.yaml`:
 
 | In this download | Copy into your configuration folder |
 |---|---|
@@ -21,8 +35,8 @@ with the email and password you use in the GasOwl app. Home Assistant can only r
 
 ## Updating
 
-Copy the new `custom_components/gasowl_integration/` and `www/gasowl_strategy.js` over the old ones
-and restart Home Assistant. A set-up from version 1.1 or earlier moves to **Devices & services** by
+Paste the Terminal lines again, or copy the new `custom_components/gasowl_integration/` and
+`www/gasowl_strategy.js` over the old ones, and restart Home Assistant. A set-up from version 1.1 or earlier moves to **Devices & services** by
 itself; **Settings › Repairs** then asks you to remove the old `configuration.yaml` and `secrets.yaml`
 lines. What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
